@@ -8,6 +8,7 @@ import dev.thource.runelite.dudewheresmystuff.coins.CoinsStorageManager;
 import dev.thource.runelite.dudewheresmystuff.death.DeathStorageManager;
 import dev.thource.runelite.dudewheresmystuff.death.ExpiringDeathStorageTextOverlay;
 import dev.thource.runelite.dudewheresmystuff.death.ExpiringDeathStorageTilesOverlay;
+import dev.thource.runelite.dudewheresmystuff.export.DataDestination;
 import dev.thource.runelite.dudewheresmystuff.export.utils.GoogleSheetConnectionUtils;
 import dev.thource.runelite.dudewheresmystuff.minigames.MinigamesStorageManager;
 import dev.thource.runelite.dudewheresmystuff.playerownedhouse.PlayerOwnedHouseStorageManager;
@@ -17,6 +18,9 @@ import dev.thource.runelite.dudewheresmystuff.stash.StashUnit;
 import dev.thource.runelite.dudewheresmystuff.world.WorldStorageManager;
 import java.awt.Component;
 import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -69,6 +73,7 @@ import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.plugins.PluginManager;
+import net.runelite.client.task.Schedule;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
@@ -166,6 +171,7 @@ public class DudeWheresMyStuffPlugin extends Plugin {
   private boolean pluginStartedAlreadyLoggedIn;
   private String profileKey;
   @Getter private String previewProfileKey;
+  private Instant lastAutoExport;
 
   @Getter(AccessLevel.PACKAGE)
   private Filepath pluginDir;
@@ -605,6 +611,40 @@ public class DudeWheresMyStuffPlugin extends Plugin {
     storageManagerManager.onGameTick();
 
     SwingUtilities.invokeLater(panelContainer::softUpdate);
+  }
+
+  /**
+   * Exports items to Google Sheets every {@link
+   * DudeWheresMyStuffConfig#googleSheetsAutoExportInterval()} minutes while auto export is enabled
+   * and the player is logged in. The first export happens one interval after auto export is
+   * enabled.
+   */
+  @Schedule(period = 5, unit = ChronoUnit.SECONDS)
+  public void autoExportToGoogleSheets() {
+    if (!config.googleSheetsAutoExport()) {
+      lastAutoExport = null;
+      return;
+    }
+
+    if (clientState != ClientState.LOGGED_IN
+        || client.getGameState() != GameState.LOGGED_IN
+        || profileKey == null) {
+      return;
+    }
+
+    Instant now = Instant.now();
+    if (lastAutoExport == null) {
+      lastAutoExport = now;
+      return;
+    }
+
+    Duration interval = Duration.ofMinutes(Math.max(1, config.googleSheetsAutoExportInterval()));
+    if (Duration.between(lastAutoExport, now).compareTo(interval) < 0) {
+      return;
+    }
+
+    lastAutoExport = now;
+    storageManagerManager.exportItems(DataDestination.GOOGLE_SHEETS, true);
   }
 
   @Subscribe

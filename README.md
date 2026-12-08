@@ -77,6 +77,11 @@ The **Target Google Sheet must have been created by the plugin.**
 
 ![Export Options](readme/export_settings.png)
 
+To keep your Google Sheet up to date, enable **Auto export to Google Sheets** and set the **Auto
+export interval** (minimum 1 minute). While you're logged in, the plugin exports to the configured
+sheet every interval. Successful auto exports don't send a notification. If auto exports keep
+failing, you're only notified about the first failure.
+
 ## Planned features
 
 Check out the Github issues: https://github.com/Thource/dude-wheres-my-stuff/issues

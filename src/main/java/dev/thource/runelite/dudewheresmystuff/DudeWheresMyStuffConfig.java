@@ -7,6 +7,7 @@ import net.runelite.client.config.ConfigItem;
 import net.runelite.client.config.ConfigSection;
 import net.runelite.client.config.Keybind;
 import net.runelite.client.config.Range;
+import net.runelite.client.config.Units;
 
 /** DudeWheresMyStuffConfig manages the config for the plugin. */
 @SuppressWarnings("SameReturnValue")
@@ -81,6 +82,30 @@ public interface DudeWheresMyStuffConfig extends Config {
 
   @ConfigItem(keyName = "googleSpreadSheetUrl", name = "", description = "", hidden = true)
   void setGoogleSpreadSheetUrl(String spreadSheetUrl);
+
+  @ConfigItem(
+      keyName = "googleSheetsAutoExport",
+      name = "Auto export to Google Sheets",
+      section = DATA_EXPORT_OPTIONS,
+      position = 102,
+      description =
+          "When enabled, your items will automatically be exported to Google Sheets on the"
+              + " interval below while you are logged in.")
+  default boolean googleSheetsAutoExport() {
+    return false;
+  }
+
+  @Range(min = 1)
+  @Units(Units.MINUTES)
+  @ConfigItem(
+      keyName = "googleSheetsAutoExportInterval",
+      name = "Auto export interval",
+      section = DATA_EXPORT_OPTIONS,
+      position = 103,
+      description = "How often (in minutes) to automatically export to Google Sheets.")
+  default int googleSheetsAutoExportInterval() {
+    return 10;
+  }
 
   @ConfigSection(
       name = "Item Count Tooltip",

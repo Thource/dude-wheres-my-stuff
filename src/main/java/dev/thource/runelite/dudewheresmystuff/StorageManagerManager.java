@@ -27,8 +27,10 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 import javax.swing.SwingUtilities;
 import lombok.Getter;
 import lombok.Setter;
@@ -63,6 +65,8 @@ public class StorageManagerManager {
   private final DudeWheresMyStuffPlugin plugin;
   private final ConfigManager configManager;
   @Setter private String displayName;
+  private final AtomicInteger activeExports = new AtomicInteger();
+  private volatile boolean lastAutoExportFailed;
 
   @SuppressWarnings("java:S107")
   StorageManagerManager(
@@ -329,61 +333,87 @@ public class StorageManagerManager {
     storageManagers.forEach(manager -> manager.onMenuOptionClicked(menuOption));
   }
 
-  /** Creates a CSV file containing all the items in any exportable storage. */
+  /** Exports all the items in any exportable storage to the supplied destination. */
   public void exportItems(DataDestination destination) {
-    StorageManagerManager s = this;
+    exportItems(destination, false);
+  }
+
+  public void exportItems(DataDestination destination, boolean automatic) {
+    if (automatic && activeExports.get() > 0) {
+      log.debug("Skipping automatic export, another export is still in progress");
+      return;
+    }
+
+    activeExports.incrementAndGet();
     Thread t =
         new Thread(
             () -> {
-              DataExportWriter writer;
-
               try {
-                if ((destination == DataDestination.CSV)) {
-                  writer = new CsvWriter(displayName, plugin.getPluginDir());
-                } else if ((destination == DataDestination.GOOGLE_SHEETS)) {
-                  writer = new GoogleSheetsWriter(plugin, displayName);
-                } else {
-                  throw new RuntimeException(
-                      "Could not find a writer that likes the destination selected");
+                String fileLocation = runExport(destination);
+                if (fileLocation == null) {
+                  if (!automatic || !lastAutoExportFailed) {
+                    plugin.getNotifier().notify("Item export failed.", MessageType.ERROR);
+                  }
+                } else if (!automatic) {
+                  plugin
+                      .getNotifier()
+                      .notify("Items successfully exported to: " + fileLocation, MessageType.INFO);
                 }
 
-                DataExporter exporter = new StorageManagerExporter(writer, s);
-
-                export(exporter, writer);
-              } catch (IOException | IllegalArgumentException e) {
-                log.error("Unable to export: " + e.getMessage(), e);
-                plugin.getNotifier().notify("Item export failed.", MessageType.ERROR);
-              } catch (GoogleSheetsAuthException authEx) {
-                log.warn(
-                    "Google rejected our credentials, clearing them and retrying once", authEx);
-                try {
-                  GoogleSheetConnectionUtils.invalidateCredentials();
-                } catch (IOException e) {
-                  log.error("Unable to invalidate credentials: " + e.getMessage(), e);
-                  plugin.getNotifier().notify("Item export failed.", MessageType.ERROR);
+                if (automatic) {
+                  lastAutoExportFailed = fileLocation == null;
                 }
-                // The old writer/exporter hold a GoogleSheetClient built with the now-rejected
-                // access token, so the retry needs a brand new one rather than reusing them.
-                try {
-                  DataExportWriter retryWriter = new GoogleSheetsWriter(plugin, displayName);
-                  DataExporter retryExporter = new StorageManagerExporter(retryWriter, s);
-                  export(retryExporter, retryWriter);
-                } catch (IOException | IllegalArgumentException e) {
-                  log.error("Unable to export after re-authenticating: " + e.getMessage(), e);
-                  plugin.getNotifier().notify("Item export failed.", MessageType.ERROR);
-                }
-              } catch (Exception ex) {
-                log.error("Unable to export: " + ex.getMessage(), ex);
-                plugin.getNotifier().notify("Item export failed.", MessageType.ERROR);
+              } finally {
+                activeExports.decrementAndGet();
               }
             });
     t.start();
   }
 
-  private void export(DataExporter exporter, DataExportWriter writer)
-      throws IOException, IllegalArgumentException {
+  /**
+   * Runs an export on the current thread.
+   *
+   * @return the location of the exported data, or null if the export failed
+   */
+  @Nullable private String runExport(DataDestination destination) {
+    try {
+      return export(createWriter(destination));
+    } catch (GoogleSheetsAuthException authEx) {
+      log.warn("Google rejected our credentials, clearing them and retrying once", authEx);
+      try {
+        GoogleSheetConnectionUtils.invalidateCredentials();
+      } catch (IOException e) {
+        log.error("Unable to invalidate credentials: " + e.getMessage(), e);
+      }
+      // The old writer/exporter hold a GoogleSheetClient built with the now-rejected
+      // access token, so the retry needs a brand new one rather than reusing them.
+      try {
+        return export(createWriter(destination));
+      } catch (Exception e) {
+        log.error("Unable to export after re-authenticating: " + e.getMessage(), e);
+      }
+    } catch (Exception e) {
+      log.error("Unable to export: " + e.getMessage(), e);
+    }
+
+    return null;
+  }
+
+  private DataExportWriter createWriter(DataDestination destination) throws IOException {
+    if (destination == DataDestination.CSV) {
+      return new CsvWriter(displayName, plugin.getPluginDir());
+    } else if (destination == DataDestination.GOOGLE_SHEETS) {
+      return new GoogleSheetsWriter(plugin, displayName);
+    }
+
+    throw new IllegalArgumentException(
+        "Could not find a writer that likes the destination selected");
+  }
+
+  private String export(DataExportWriter writer) throws IOException, IllegalArgumentException {
+    DataExporter exporter = new StorageManagerExporter(writer, this);
     String filePath = exporter.export(plugin.getConfig().exportCombineItems());
     writer.close();
-    plugin.getNotifier().notify("Items successfully exported to: " + filePath, MessageType.INFO);
+    return filePath;
   }
 }
